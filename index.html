@@ -19,7 +19,6 @@
       width: 100vw;
       height: 100vh;
     }
-    /* Skor & Judul di atas */
     #hud {
       position: fixed;
       top: 15px;
@@ -41,7 +40,6 @@
       color: #E76F51;
       box-shadow: 0 4px 10px rgba(0,0,0,0.15);
     }
-    /* Kotak kamera mini (cermin) di pojok kanan bawah */
     #camWrapper {
       position: fixed;
       bottom: 15px;
@@ -59,9 +57,8 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
-      transform: scaleX(-1); /* Efek cermin agar gerak kiri/kanan sesuai */
+      transform: scaleX(-1);
     }
-    /* Overlay mulai */
     #startScreen {
       position: fixed;
       inset: 0;
@@ -119,15 +116,12 @@
 
   <canvas id="gameCanvas"></canvas>
 
-  <!-- Kotak Kamera Mini (Cermin) -->
   <div id="camWrapper">
     <video id="video" autoplay playsinline muted></video>
   </div>
 
-  <!-- Canvas tersembunyi untuk hitung deteksi gerakan -->
   <canvas id="motionCanvas" width="160" height="120"></canvas>
 
-  <!-- Layar Awal -->
   <div id="startScreen">
     <h1>🍎 Tangkap Buah! 🌟</h1>
     <p>Lambaikan tangan atau melompat di depan kamera untuk menangkap buah dan bintang yang jatuh dari langit!</p>
@@ -150,13 +144,11 @@
     let prevFrame = null;
     let items = [];
     let particles = [];
-    let motionPoints = []; // Titik gerakan terbaru untuk visualisasi kilauan
+    let motionPoints = [];
     let lastSpawn = 0;
 
-    // Daftar emoji buah & bintang
     const emojis = ['🍎', '🍊', '🍌', '🍓', '🍇', '🍉', '🌟', '🎈'];
 
-    // Resize layar
     function resize() {
       width = gameCanvas.width = window.innerWidth;
       height = gameCanvas.height = window.innerHeight;
@@ -164,7 +156,6 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // Efek suara ceria (Web Audio API - tanpa file MP3)
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     function playPopSound() {
       if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -181,7 +172,6 @@
       osc.stop(audioCtx.currentTime + 0.18);
     }
 
-    // Aktifkan kamera
     async function initCamera() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -197,13 +187,11 @@
       }
     }
 
-    // Deteksi gerakan di area koordinat tertentu (di-mirror agar cocok dengan layar)
     function detectMotion() {
       if (video.readyState < 2) return [];
       const mw = motionCanvas.width;
       const mh = motionCanvas.height;
 
-      // Gambar video secara terbalik (mirror) ke canvas kecil
       mCtx.save();
       mCtx.scale(-1, 1);
       mCtx.drawImage(video, -mw, 0, mw, mh);
@@ -213,7 +201,7 @@
       const detected = [];
 
       if (prevFrame) {
-        const step = 4; // Cek tiap 4 pixel agar ringan
+        const step = 4;
         for (let y = 0; y < mh; y += step) {
           for (let x = 0; x < mw; x += step) {
             const i = (y * mw + x) * 4;
@@ -222,7 +210,8 @@
             const bDiff = Math.abs(currentFrame[i+2] - prevFrame[i+2]);
             const diff = (rDiff + gDiff + bDiff) / 3;
 
-            if (diff > 32) { // Sensitivitas gerakan (makin kecil makin sensitif)
+            // Sensitivitas dinaikkan ke 60 agar silau lampu/noise tidak terbaca gerakan
+            if (diff > 60) {
               detected.push({
                 x: (x / mw) * width,
                 y: (y / mh) * height
@@ -236,7 +225,6 @@
       return detected;
     }
 
-    // Munculkan buah/bintang jatuh
     function spawnItem() {
       const size = Math.min(width, height) * 0.11;
       items.push({
@@ -249,7 +237,6 @@
       });
     }
 
-    // Efek ledakan bintang saat tertangkap
     function createBurst(x, y) {
       for (let i = 0; i < 12; i++) {
         const angle = (Math.PI * 2 * i) / 12;
@@ -263,15 +250,12 @@
       }
     }
 
-    // Loop utama game
     function loop(timestamp) {
       if (!running) return;
       ctx.clearRect(0, 0, width, height);
 
-      // 1. Deteksi gerakan dari kamera
       motionPoints = detectMotion();
 
-      // Gambar kilauan tipis di titik yang bergerak (umpan balik visual untuk anak)
       ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
       for (let i = 0; i < motionPoints.length; i += 2) {
         const p = motionPoints[i];
@@ -280,13 +264,11 @@
         ctx.fill();
       }
 
-      // 2. Munculkan buah baru setiap 1.4 detik
       if (timestamp - lastSpawn > 1400) {
         spawnItem();
         lastSpawn = timestamp;
       }
 
-      // 3. Update & gambar buah jatuh
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -296,20 +278,22 @@
         item.wobble += 0.05;
         const drawX = item.x + Math.sin(item.wobble) * 15;
 
-        // Cek tabrakan dengan gerakan anak
+        // Pastikan buah sudah turun penuh (item.y > item.size) & minimal 12 titik gerak
         let hitCount = 0;
-        const hitRadius = item.size * 0.75;
-        for (let m = 0; m < motionPoints.length; m++) {
-          const mp = motionPoints[m];
-          const dx = mp.x - drawX;
-          const dy = mp.y - item.y;
-          if (dx * dx + dy * dy < hitRadius * hitRadius) {
-            hitCount++;
-            if (hitCount >= 3) break; // Minimal 3 titik gerak agar tidak mudah kena noise kamera
+        if (item.y > item.size) {
+          const hitRadius = item.size * 0.7;
+          for (let m = 0; m < motionPoints.length; m++) {
+            const mp = motionPoints[m];
+            const dx = mp.x - drawX;
+            const dy = mp.y - item.y;
+            if (dx * dx + dy * dy < hitRadius * hitRadius) {
+              hitCount++;
+              if (hitCount >= 12) break;
+            }
           }
         }
 
-        if (hitCount >= 3) {
+        if (hitCount >= 12) {
           score += 10;
           scoreVal.textContent = score;
           playPopSound();
@@ -318,7 +302,6 @@
           continue;
         }
 
-        // Hapus jika jatuh lewat bawah layar
         if (item.y > height + item.size) {
           items.splice(i, 1);
           continue;
@@ -328,7 +311,6 @@
         ctx.fillText(item.emoji, drawX, item.y);
       }
 
-      // 4. Update & gambar partikel ledakan
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.x += p.vx;
@@ -349,7 +331,6 @@
       requestAnimationFrame(loop);
     }
 
-    // Tombol mulai
     btnStart.addEventListener('click', async () => {
       if (audioCtx.state === 'suspended') await audioCtx.resume();
       const ok = await initCamera();
@@ -362,3 +343,4 @@
   </script>
 </body>
 </html>
+
