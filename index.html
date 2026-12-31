@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Tangkap Buah - Game Gerak Anak</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      overflow: hidden;
+      background: linear-gradient(180deg, #87CEEB 0%, #E0F6FF 65%, #8BD65C 65%, #5DA832 100%);
+      font-family: 'Comic Sans MS', 'Segoe UI', sans-serif;
+      height: 100vh;
+      width: 100vw;
+      touch-action: none;
+    }
+    canvas#gameCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    /* Skor & Judul di atas */
+    #hud {
+      position: fixed;
+      top: 15px;
+      left: 20px;
+      right: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .badge {
+      background: rgba(255, 255, 255, 0.9);
+      border: 4px solid #FF9F1C;
+      border-radius: 25px;
+      padding: 8px 22px;
+      font-size: 26px;
+      font-weight: bold;
+      color: #E76F51;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+    }
+    /* Kotak kamera mini (cermin) di pojok kanan bawah */
+    #camWrapper {
+      position: fixed;
+      bottom: 15px;
+      right: 15px;
+      width: 200px;
+      height: 150px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 5px solid #FFFFFF;
+      box-shadow: 0 6px 15px rgba(0,0,0,0.3);
+      background: #222;
+      z-index: 10;
+    }
+    #camWrapper video, #camWrapper canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* Efek cermin agar gerak kiri/kanan sesuai */
+    }
+    /* Overlay mulai */
+    #startScreen {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 50;
+      color: white;
+      text-align: center;
+      padding: 20px;
+    }
+    #startScreen h1 {
+      font-size: 42px;
+      margin-bottom: 12px;
+      text-shadow: 0 4px 0 #E76F51;
+    }
+    #startScreen p {
+      font-size: 18px;
+      max-width: 480px;
+      margin-bottom: 25px;
+      line-height: 1.5;
+    }
+    #btnStart {
+      background: #FF9F1C;
+      color: white;
+      border: none;
+      border-bottom: 6px solid #D97706;
+      border-radius: 40px;
+      padding: 16px 42px;
+      font-size: 26px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+    #btnStart:active {
+      transform: translateY(4px);
+      border-bottom-width: 2px;
+    }
+    #motionCanvas { display: none; }
+    @media (max-width: 600px) {
+      #camWrapper { width: 120px; height: 90px; border-width: 3px; }
+      .badge { font-size: 20px; padding: 6px 14px; }
+      #startScreen h1 { font-size: 32px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="hud">
+    <div class="badge">⭐ Skor: <span id="scoreVal">0</span></div>
+    <div class="badge" id="statusText">👋 Lambaikan Tangan!</div>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Kotak Kamera Mini (Cermin) -->
+  <div id="camWrapper">
+    <video id="video" autoplay playsinline muted></video>
+  </div>
+
+  <!-- Canvas tersembunyi untuk hitung deteksi gerakan -->
+  <canvas id="motionCanvas" width="160" height="120"></canvas>
+
+  <!-- Layar Awal -->
+  <div id="startScreen">
+    <h1>🍎 Tangkap Buah! 🌟</h1>
+    <p>Lambaikan tangan atau melompat di depan kamera untuk menangkap buah dan bintang yang jatuh dari langit!</p>
+    <button id="btnStart">▶ MULAI MAIN</button>
+  </div>
+
+  <script>
+    const gameCanvas = document.getElementById('gameCanvas');
+    const ctx = gameCanvas.getContext('2d');
+    const video = document.getElementById('video');
+    const motionCanvas = document.getElementById('motionCanvas');
+    const mCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+    const scoreVal = document.getElementById('scoreVal');
+    const startScreen = document.getElementById('startScreen');
+    const btnStart = document.getElementById('btnStart');
+
+    let width, height;
+    let score = 0;
+    let running = false;
+    let prevFrame = null;
+    let items = [];
+    let particles = [];
+    let motionPoints = []; // Titik gerakan terbaru untuk visualisasi kilauan
+    let lastSpawn = 0;
+
+    // Daftar emoji buah & bintang
+    const emojis = ['🍎', '🍊', '🍌', '🍓', '🍇', '🍉', '🌟', '🎈'];
+
+    // Resize layar
+    function resize() {
+      width = gameCanvas.width = window.innerWidth;
+      height = gameCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Efek suara ceria (Web Audio API - tanpa file MP3)
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playPopSound() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1040, audioCtx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.18);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.18);
+    }
+
+    // Aktifkan kamera
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        return true;
+      } catch (err) {
+        alert('Gagal membuka kamera. Pastikan halaman dibuka lewat HTTPS / GitHub Pages dan izin kamera diaktifkan.\n\nError: ' + err.message);
+        return false;
+      }
+    }
+
+    // Deteksi gerakan di area koordinat tertentu (di-mirror agar cocok dengan layar)
+    function detectMotion() {
+      if (video.readyState < 2) return [];
+      const mw = motionCanvas.width;
+      const mh = motionCanvas.height;
+
+      // Gambar video secara terbalik (mirror) ke canvas kecil
+      mCtx.save();
+      mCtx.scale(-1, 1);
+      mCtx.drawImage(video, -mw, 0, mw, mh);
+      mCtx.restore();
+
+      const currentFrame = mCtx.getImageData(0, 0, mw, mh).data;
+      const detected = [];
+
+      if (prevFrame) {
+        const step = 4; // Cek tiap 4 pixel agar ringan
+        for (let y = 0; y < mh; y += step) {
+          for (let x = 0; x < mw; x += step) {
+            const i = (y * mw + x) * 4;
+            const rDiff = Math.abs(currentFrame[i] - prevFrame[i]);
+            const gDiff = Math.abs(currentFrame[i+1] - prevFrame[i+1]);
+            const bDiff = Math.abs(currentFrame[i+2] - prevFrame[i+2]);
+            const diff = (rDiff + gDiff + bDiff) / 3;
+
+            if (diff > 32) { // Sensitivitas gerakan (makin kecil makin sensitif)
+              detected.push({
+                x: (x / mw) * width,
+                y: (y / mh) * height
+              });
+            }
+          }
+        }
+      }
+
+      prevFrame = new Uint8ClampedArray(currentFrame);
+      return detected;
+    }
+
+    // Munculkan buah/bintang jatuh
+    function spawnItem() {
+      const size = Math.min(width, height) * 0.11;
+      items.push({
+        x: Math.random() * (width - size * 2) + size,
+        y: -size,
+        size: Math.max(55, Math.min(size, 95)),
+        speed: 2.2 + Math.random() * 2.2,
+        emoji: emojis[Math.floor(Math.random() * emojis.length)],
+        wobble: Math.random() * Math.PI * 2
+      });
+    }
+
+    // Efek ledakan bintang saat tertangkap
+    function createBurst(x, y) {
+      for (let i = 0; i < 12; i++) {
+        const angle = (Math.PI * 2 * i) / 12;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * (3 + Math.random() * 4),
+          vy: Math.sin(angle) * (3 + Math.random() * 4),
+          life: 1,
+          color: ['#FFD166', '#FF6B6B', '#4ECDC4', '#FFFFFF'][Math.floor(Math.random() * 4)]
+        });
+      }
+    }
+
+    // Loop utama game
+    function loop(timestamp) {
+      if (!running) return;
+      ctx.clearRect(0, 0, width, height);
+
+      // 1. Deteksi gerakan dari kamera
+      motionPoints = detectMotion();
+
+      // Gambar kilauan tipis di titik yang bergerak (umpan balik visual untuk anak)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      for (let i = 0; i < motionPoints.length; i += 2) {
+        const p = motionPoints[i];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 2. Munculkan buah baru setiap 1.4 detik
+      if (timestamp - lastSpawn > 1400) {
+        spawnItem();
+        lastSpawn = timestamp;
+      }
+
+      // 3. Update & gambar buah jatuh
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i];
+        item.y += item.speed;
+        item.wobble += 0.05;
+        const drawX = item.x + Math.sin(item.wobble) * 15;
+
+        // Cek tabrakan dengan gerakan anak
+        let hitCount = 0;
+        const hitRadius = item.size * 0.75;
+        for (let m = 0; m < motionPoints.length; m++) {
+          const mp = motionPoints[m];
+          const dx = mp.x - drawX;
+          const dy = mp.y - item.y;
+          if (dx * dx + dy * dy < hitRadius * hitRadius) {
+            hitCount++;
+            if (hitCount >= 3) break; // Minimal 3 titik gerak agar tidak mudah kena noise kamera
+          }
+        }
+
+        if (hitCount >= 3) {
+          score += 10;
+          scoreVal.textContent = score;
+          playPopSound();
+          createBurst(drawX, item.y);
+          items.splice(i, 1);
+          continue;
+        }
+
+        // Hapus jika jatuh lewat bawah layar
+        if (item.y > height + item.size) {
+          items.splice(i, 1);
+          continue;
+        }
+
+        ctx.font = `${item.size}px Arial`;
+        ctx.fillText(item.emoji, drawX, item.y);
+      }
+
+      // 4. Update & gambar partikel ledakan
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= 0.035;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 8 * p.life, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    // Tombol mulai
+    btnStart.addEventListener('click', async () => {
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      const ok = await initCamera();
+      if (ok) {
+        startScreen.style.display = 'none';
+        running = true;
+        requestAnimationFrame(loop);
+      }
+    });
+  </script>
+</body>
+</html>
