@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Tangkap Buah - Game Gerak Anak</title>
+  <title>Tangkap Buah - Karakter Ikut Gerak</title>
+  <!-- Library AI MediaPipe Pose (Ringan & Gratis di Browser) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
     body {
@@ -31,11 +33,11 @@
       z-index: 10;
     }
     .badge {
-      background: rgba(255, 255, 255, 0.9);
+      background: rgba(255, 255, 255, 0.92);
       border: 4px solid #FF9F1C;
       border-radius: 25px;
-      padding: 8px 22px;
-      font-size: 26px;
+      padding: 8px 20px;
+      font-size: 24px;
       font-weight: bold;
       color: #E76F51;
       box-shadow: 0 4px 10px rgba(0,0,0,0.15);
@@ -44,16 +46,16 @@
       position: fixed;
       bottom: 15px;
       right: 15px;
-      width: 200px;
-      height: 150px;
+      width: 180px;
+      height: 135px;
       border-radius: 18px;
       overflow: hidden;
-      border: 5px solid #FFFFFF;
+      border: 4px solid #FFFFFF;
       box-shadow: 0 6px 15px rgba(0,0,0,0.3);
       background: #222;
       z-index: 10;
     }
-    #camWrapper video, #camWrapper canvas {
+    #camWrapper video {
       width: 100%;
       height: 100%;
       object-fit: cover;
@@ -62,7 +64,7 @@
     #startScreen {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.65);
+      background: rgba(0, 0, 0, 0.7);
       display: flex;
       flex-direction: column;
       justify-content: center;
@@ -73,14 +75,14 @@
       padding: 20px;
     }
     #startScreen h1 {
-      font-size: 42px;
+      font-size: 38px;
       margin-bottom: 12px;
       text-shadow: 0 4px 0 #E76F51;
     }
     #startScreen p {
-      font-size: 18px;
+      font-size: 17px;
       max-width: 480px;
-      margin-bottom: 25px;
+      margin-bottom: 24px;
       line-height: 1.5;
     }
     #btnStart {
@@ -89,21 +91,25 @@
       border: none;
       border-bottom: 6px solid #D97706;
       border-radius: 40px;
-      padding: 16px 42px;
-      font-size: 26px;
+      padding: 15px 40px;
+      font-size: 24px;
       font-weight: bold;
       cursor: pointer;
-      transition: transform 0.1s;
     }
-    #btnStart:active {
-      transform: translateY(4px);
-      border-bottom-width: 2px;
+    #btnStart:disabled {
+      background: #888;
+      border-bottom-color: #555;
+      cursor: wait;
     }
-    #motionCanvas { display: none; }
+    #loadingText {
+      margin-top: 14px;
+      font-size: 16px;
+      color: #FFD166;
+    }
     @media (max-width: 600px) {
-      #camWrapper { width: 120px; height: 90px; border-width: 3px; }
-      .badge { font-size: 20px; padding: 6px 14px; }
-      #startScreen h1 { font-size: 32px; }
+      #camWrapper { width: 110px; height: 82px; border-width: 3px; }
+      .badge { font-size: 18px; padding: 6px 14px; }
+      #startScreen h1 { font-size: 30px; }
     }
   </style>
 </head>
@@ -111,7 +117,7 @@
 
   <div id="hud">
     <div class="badge">⭐ Skor: <span id="scoreVal">0</span></div>
-    <div class="badge" id="statusText">👋 Lambaikan Tangan!</div>
+    <div class="badge" id="statusText">🐻 Ikuti Gerak!</div>
   </div>
 
   <canvas id="gameCanvas"></canvas>
@@ -120,32 +126,32 @@
     <video id="video" autoplay playsinline muted></video>
   </div>
 
-  <canvas id="motionCanvas" width="160" height="120"></canvas>
-
   <div id="startScreen">
-    <h1>🍎 Tangkap Buah! 🌟</h1>
-    <p>Lambaikan tangan atau melompat di depan kamera untuk menangkap buah dan bintang yang jatuh dari langit!</p>
+    <h1>🐻 Tangkap Buah! 🍎</h1>
+    <p>Karakter beruang akan meniru semua gerakanmu! Angkat tangan, geser badan, atau melompat untuk menangkap buah dan bintang.</p>
     <button id="btnStart">▶ MULAI MAIN</button>
+    <div id="loadingText"></div>
   </div>
 
   <script>
     const gameCanvas = document.getElementById('gameCanvas');
     const ctx = gameCanvas.getContext('2d');
     const video = document.getElementById('video');
-    const motionCanvas = document.getElementById('motionCanvas');
-    const mCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
     const scoreVal = document.getElementById('scoreVal');
+    const statusText = document.getElementById('statusText');
     const startScreen = document.getElementById('startScreen');
     const btnStart = document.getElementById('btnStart');
+    const loadingText = document.getElementById('loadingText');
 
     let width, height;
     let score = 0;
     let running = false;
-    let prevFrame = null;
     let items = [];
     let particles = [];
-    let motionPoints = [];
     let lastSpawn = 0;
+    let latestLandmarks = null;
+    let pose = null;
+    let isProcessingPose = false;
 
     const emojis = ['🍎', '🍊', '🍌', '🍓', '🍇', '🍉', '🌟', '🎈'];
 
@@ -172,57 +178,157 @@
       osc.stop(audioCtx.currentTime + 0.18);
     }
 
-    async function initCamera() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
-          audio: false
-        });
-        video.srcObject = stream;
-        await video.play();
-        return true;
-      } catch (err) {
-        alert('Gagal membuka kamera. Pastikan halaman dibuka lewat HTTPS / GitHub Pages dan izin kamera diaktifkan.\n\nError: ' + err.message);
-        return false;
-      }
+    // Ubah koordinat kamera ke layar game (di-mirror seperti cermin)
+    function toScreen(lm) {
+      return {
+        x: (1 - lm.x) * width,
+        y: lm.y * height
+      };
     }
 
-    function detectMotion() {
-      if (video.readyState < 2) return [];
-      const mw = motionCanvas.width;
-      const mh = motionCanvas.height;
+    // Gambar karakter kartun Beruang yang mengikuti sendi tubuh anak
+    function drawCharacter(lm) {
+      if (!lm) return [];
 
-      mCtx.save();
-      mCtx.scale(-1, 1);
-      mCtx.drawImage(video, -mw, 0, mw, mh);
-      mCtx.restore();
+      // Titik sendi MediaPipe
+      const nose = toScreen(lm[0]);
+      const lShoulder = toScreen(lm[11]);
+      const rShoulder = toScreen(lm[12]);
+      const lElbow = toScreen(lm[13]);
+      const rElbow = toScreen(lm[14]);
+      const lWrist = toScreen(lm[15]);
+      const rWrist = toScreen(lm[16]);
+      const lHip = toScreen(lm[23]);
+      const rHip = toScreen(lm[24]);
+      const lKnee = toScreen(lm[25]);
+      const rKnee = toScreen(lm[26]);
+      const lAnkle = toScreen(lm[27]);
+      const rAnkle = toScreen(lm[28]);
 
-      const currentFrame = mCtx.getImageData(0, 0, mw, mh).data;
-      const detected = [];
+      // Hitung ukuran skala karakter dari lebar bahu
+      const shoulderDist = Math.hypot(lShoulder.x - rShoulder.x, lShoulder.y - rShoulder.y);
+      const scale = Math.max(20, Math.min(shoulderDist, 140));
+      const limbWidth = scale * 0.38;
 
-      if (prevFrame) {
-        const step = 4;
-        for (let y = 0; y < mh; y += step) {
-          for (let x = 0; x < mw; x += step) {
-            const i = (y * mw + x) * 4;
-            const rDiff = Math.abs(currentFrame[i] - prevFrame[i]);
-            const gDiff = Math.abs(currentFrame[i+1] - prevFrame[i+1]);
-            const bDiff = Math.abs(currentFrame[i+2] - prevFrame[i+2]);
-            const diff = (rDiff + gDiff + bDiff) / 3;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
 
-            // Sensitivitas dinaikkan ke 60 agar silau lampu/noise tidak terbaca gerakan
-            if (diff > 60) {
-              detected.push({
-                x: (x / mw) * width,
-                y: (y / mh) * height
-              });
-            }
-          }
-        }
+      // Fungsi gambar anggota tubuh dengan outline gelap
+      function drawLimb(p1, p2, w, color) {
+        ctx.strokeStyle = '#5C3A21';
+        ctx.lineWidth = w + 6;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
       }
 
-      prevFrame = new Uint8ClampedArray(currentFrame);
-      return detected;
+      // 1. Kaki Kiri & Kanan
+      if (lm[23].visibility > 0.3 && lm[25].visibility > 0.3) {
+        drawLimb(lHip, lKnee, limbWidth, '#3B82F6');
+        drawLimb(rHip, rKnee, limbWidth, '#3B82F6');
+      }
+      if (lm[25].visibility > 0.3 && lm[27].visibility > 0.3) {
+        drawLimb(lKnee, lAnkle, limbWidth * 0.9, '#A0663A');
+        drawLimb(rKnee, rAnkle, limbWidth * 0.9, '#A0663A');
+      }
+
+      // 2. Badan (Baju Biru Lucu)
+      const neckX = (lShoulder.x + rShoulder.x) / 2;
+      const neckY = (lShoulder.y + rShoulder.y) / 2;
+      const hipX = (lHip.x + rHip.x) / 2;
+      const hipY = (lHip.y + rHip.y) / 2;
+
+      ctx.fillStyle = '#3B82F6';
+      ctx.strokeStyle = '#1E3A8A';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(lShoulder.x, lShoulder.y);
+      ctx.lineTo(rShoulder.x, rShoulder.y);
+      ctx.lineTo(rHip.x, rHip.y);
+      ctx.lineTo(lHip.x, lHip.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 3. Lengan Kiri & Kanan
+      drawLimb(lShoulder, lElbow, limbWidth * 0.85, '#A0663A');
+      drawLimb(lElbow, lWrist, limbWidth * 0.8, '#A0663A');
+      drawLimb(rShoulder, rElbow, limbWidth * 0.85, '#A0663A');
+      drawLimb(rElbow, rWrist, limbWidth * 0.8, '#A0663A');
+
+      // 4. Telapak Tangan (Cakar Beruang)
+      [lWrist, rWrist].forEach(hand => {
+        ctx.fillStyle = '#F5CBA7';
+        ctx.strokeStyle = '#5C3A21';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(hand.x, hand.y, limbWidth * 0.58, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      // 5. Kepala Beruang
+      const headRadius = scale * 0.52;
+      // Telinga
+      [-0.7, 0.7].forEach(side => {
+        const earX = nose.x + headRadius * side;
+        const earY = nose.y - headRadius * 0.72;
+        ctx.fillStyle = '#A0663A';
+        ctx.strokeStyle = '#5C3A21';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(earX, earY, headRadius * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#F5CBA7';
+        ctx.beginPath();
+        ctx.arc(earX, earY, headRadius * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Wajah utama
+      ctx.fillStyle = '#A0663A';
+      ctx.strokeStyle = '#5C3A21';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(nose.x, nose.y, headRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Moncong cream
+      ctx.fillStyle = '#F5CBA7';
+      ctx.beginPath();
+      ctx.ellipse(nose.x, nose.y + headRadius * 0.28, headRadius * 0.45, headRadius * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Mata
+      ctx.fillStyle = '#222';
+      ctx.beginPath();
+      ctx.arc(nose.x - headRadius * 0.32, nose.y - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
+      ctx.arc(nose.x + headRadius * 0.32, nose.y - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hidung
+      ctx.beginPath();
+      ctx.arc(nose.x, nose.y + headRadius * 0.18, headRadius * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Titik-titik penangkap buah (kedua tangan, kepala, dan dada)
+      return [
+        { x: lWrist.x, y: lWrist.y, r: limbWidth * 0.85 },
+        { x: rWrist.x, y: rWrist.y, r: limbWidth * 0.85 },
+        { x: nose.x, y: nose.y, r: headRadius },
+        { x: (neckX + hipX) / 2, y: (neckY + hipY) / 2, r: scale * 0.6 }
+      ];
     }
 
     function spawnItem() {
@@ -230,8 +336,8 @@
       items.push({
         x: Math.random() * (width - size * 2) + size,
         y: -size,
-        size: Math.max(55, Math.min(size, 95)),
-        speed: 2.2 + Math.random() * 2.2,
+        size: Math.max(55, Math.min(size, 90)),
+        speed: 2.2 + Math.random() * 1.8,
         emoji: emojis[Math.floor(Math.random() * emojis.length)],
         wobble: Math.random() * Math.PI * 2
       });
@@ -250,25 +356,38 @@
       }
     }
 
+    // Kirim frame kamera ke AI MediaPipe secara asinkron
+    async function processPose() {
+      if (!running || !pose || isProcessingPose || video.readyState < 2) return;
+      isProcessingPose = true;
+      try {
+        await pose.send({ image: video });
+      } catch (e) {}
+      isProcessingPose = false;
+    }
+
     function loop(timestamp) {
       if (!running) return;
       ctx.clearRect(0, 0, width, height);
 
-      motionPoints = detectMotion();
+      // Jalankan deteksi AI
+      processPose();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      for (let i = 0; i < motionPoints.length; i += 2) {
-        const p = motionPoints[i];
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
-        ctx.fill();
+      // Gambar karakter & ambil posisi tangan/kepala
+      const hitZones = drawCharacter(latestLandmarks);
+      if (latestLandmarks) {
+        statusText.textContent = '🐻 Gerak Tangkap Buah!';
+      } else {
+        statusText.textContent = '🔍 Berdiri di Depan Kamera';
       }
 
-      if (timestamp - lastSpawn > 1400) {
+      // Munculkan buah setiap 1.5 detik
+      if (timestamp - lastSpawn > 1500) {
         spawnItem();
         lastSpawn = timestamp;
       }
 
+      // Update & gambar buah jatuh
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -276,24 +395,23 @@
         const item = items[i];
         item.y += item.speed;
         item.wobble += 0.05;
-        const drawX = item.x + Math.sin(item.wobble) * 15;
+        const drawX = item.x + Math.sin(item.wobble) * 14;
 
-        // Pastikan buah sudah turun penuh (item.y > item.size) & minimal 12 titik gerak
-        let hitCount = 0;
-        if (item.y > item.size) {
-          const hitRadius = item.size * 0.7;
-          for (let m = 0; m < motionPoints.length; m++) {
-            const mp = motionPoints[m];
-            const dx = mp.x - drawX;
-            const dy = mp.y - item.y;
-            if (dx * dx + dy * dy < hitRadius * hitRadius) {
-              hitCount++;
-              if (hitCount >= 12) break;
+        // Cek tabrakan hanya dengan tubuh/tangan karakter
+        let caught = false;
+        if (item.y > item.size * 0.6 && hitZones.length > 0) {
+          for (const z of hitZones) {
+            const dx = z.x - drawX;
+            const dy = z.y - item.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < z.r + item.size * 0.45) {
+              caught = true;
+              break;
             }
           }
         }
 
-        if (hitCount >= 12) {
+        if (caught) {
           score += 10;
           scoreVal.textContent = score;
           playPopSound();
@@ -311,6 +429,7 @@
         ctx.fillText(item.emoji, drawX, item.y);
       }
 
+      // Efek partikel ledakan
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.x += p.vx;
@@ -332,12 +451,39 @@
     }
 
     btnStart.addEventListener('click', async () => {
+      btnStart.disabled = true;
+      loadingText.textContent = 'Membuka kamera & memuat karakter AI...';
+
       if (audioCtx.state === 'suspended') await audioCtx.resume();
-      const ok = await initCamera();
-      if (ok) {
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+
+        pose = new Pose({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+        pose.setOptions({
+          modelComplexity: 0, // Paling ringan & cepat di HP
+          smoothLandmarks: true,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        });
+        pose.onResults((results) => {
+          latestLandmarks = results.poseLandmarks || null;
+        });
+
         startScreen.style.display = 'none';
         running = true;
         requestAnimationFrame(loop);
+      } catch (err) {
+        alert('Gagal memulai: ' + err.message);
+        btnStart.disabled = false;
+        loadingText.textContent = '';
       }
     });
   </script>
