@@ -205,10 +205,11 @@
       const lAnkle = toScreen(lm[27]);
       const rAnkle = toScreen(lm[28]);
 
-      // Hitung ukuran skala karakter dari lebar bahu
+      // Hitung ukuran skala karakter (dibatasi agar tidak pernah kebesaran di HP)
       const shoulderDist = Math.hypot(lShoulder.x - rShoulder.x, lShoulder.y - rShoulder.y);
-      const scale = Math.max(20, Math.min(shoulderDist, 140));
-      const limbWidth = scale * 0.38;
+      const maxScale = Math.min(width, height) * 0.14; // Maksimal 14% dari lebar layar
+      const scale = Math.max(18, Math.min(shoulderDist * 0.6, maxScale));
+      const limbWidth = scale * 0.34;
 
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -276,7 +277,7 @@
       });
 
       // 5. Kepala Beruang
-      const headRadius = scale * 0.52;
+      const headRadius = scale * 0.48;
       // Telinga
       [-0.7, 0.7].forEach(side => {
         const earX = nose.x + headRadius * side;
