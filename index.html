@@ -3,8 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Tangkap Buah - Karakter Ikut Gerak</title>
-  <!-- Library AI MediaPipe Pose (Ringan & Gratis di Browser) -->
+  <title>Tangkap Buah - Beruang Ikut Gerak</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
@@ -46,8 +45,8 @@
       position: fixed;
       bottom: 15px;
       right: 15px;
-      width: 180px;
-      height: 135px;
+      width: 160px;
+      height: 120px;
       border-radius: 18px;
       overflow: hidden;
       border: 4px solid #FFFFFF;
@@ -150,6 +149,7 @@
     let particles = [];
     let lastSpawn = 0;
     let latestLandmarks = null;
+    let smoothLandmarks = null; // Untuk memperhalus gerakan
     let pose = null;
     let isProcessingPose = false;
 
@@ -178,7 +178,24 @@
       osc.stop(audioCtx.currentTime + 0.18);
     }
 
-    // Ubah koordinat kamera ke layar game (di-mirror seperti cermin)
+    // Penghalus gerakan (Linear Interpolation)
+    function updateSmoothLandmarks(target) {
+      if (!target) {
+        smoothLandmarks = null;
+        return;
+      }
+      if (!smoothLandmarks) {
+        smoothLandmarks = target.map(lm => ({ x: lm.x, y: lm.y, visibility: lm.visibility || 0 }));
+        return;
+      }
+      const alpha = 0.25; // Makin kecil makin halus, makin besar makin responsif
+      for (let i = 0; i < target.length; i++) {
+        smoothLandmarks[i].x += (target[i].x - smoothLandmarks[i].x) * alpha;
+        smoothLandmarks[i].y += (target[i].y - smoothLandmarks[i].y) * alpha;
+        smoothLandmarks[i].visibility = target[i].visibility || 0;
+      }
+    }
+
     function toScreen(lm) {
       return {
         x: (1 - lm.x) * width,
@@ -186,12 +203,9 @@
       };
     }
 
-    // Gambar karakter kartun Beruang yang mengikuti sendi tubuh anak
     function drawCharacter(lm) {
       if (!lm) return [];
 
-      // Titik sendi MediaPipe
-      const nose = toScreen(lm[0]);
       const lShoulder = toScreen(lm[11]);
       const rShoulder = toScreen(lm[12]);
       const lElbow = toScreen(lm[13]);
@@ -205,16 +219,25 @@
       const lAnkle = toScreen(lm[27]);
       const rAnkle = toScreen(lm[28]);
 
-      // Hitung ukuran skala karakter (dibatasi agar tidak pernah kebesaran di HP)
       const shoulderDist = Math.hypot(lShoulder.x - rShoulder.x, lShoulder.y - rShoulder.y);
-      const maxScale = Math.min(width, height) * 0.14; // Maksimal 14% dari lebar layar
-      const scale = Math.max(18, Math.min(shoulderDist * 0.6, maxScale));
-      const limbWidth = scale * 0.34;
+      const maxScale = Math.min(width, height) * 0.15;
+      const scale = Math.max(24, Math.min(shoulderDist * 0.72, maxScale));
+      const limbWidth = scale * 0.36;
+
+      // Titik tengah bahu (leher) & pinggul
+      const neckX = (lShoulder.x + rShoulder.x) / 2;
+      const neckY = (lShoulder.y + rShoulder.y) / 2;
+      const hipX = (lHip.x + rHip.x) / 2;
+      const hipY = (lHip.y + rHip.y) / 2;
+      const torsoCenterX = (neckX + hipX) / 2;
+      const torsoCenterY = (neckY + hipY) / 2;
+      const torsoAngle = Math.atan2(hipY - neckY, hipX - neckX) - Math.PI / 2;
+      const torsoH = Math.max(scale * 1.1, Math.hypot(hipX - neckX, hipY - neckY));
+      const torsoW = Math.max(scale * 0.85, shoulderDist * 0.55);
 
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      // Fungsi gambar anggota tubuh dengan outline gelap
       function drawLimb(p1, p2, w, color) {
         ctx.strokeStyle = '#5C3A21';
         ctx.lineWidth = w + 6;
@@ -241,23 +264,26 @@
         drawLimb(rKnee, rAnkle, limbWidth * 0.9, '#A0663A');
       }
 
-      // 2. Badan (Baju Biru Lucu)
-      const neckX = (lShoulder.x + rShoulder.x) / 2;
-      const neckY = (lShoulder.y + rShoulder.y) / 2;
-      const hipX = (lHip.x + rHip.x) / 2;
-      const hipY = (lHip.y + rHip.y) / 2;
+      // 2. Badan Bulat Oval Beruang (bukan kotak)
+      ctx.save();
+      ctx.translate(torsoCenterX, torsoCenterY);
+      ctx.rotate(torsoAngle);
 
+      // Badan utama
       ctx.fillStyle = '#3B82F6';
       ctx.strokeStyle = '#1E3A8A';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(lShoulder.x, lShoulder.y);
-      ctx.lineTo(rShoulder.x, rShoulder.y);
-      ctx.lineTo(rHip.x, rHip.y);
-      ctx.lineTo(lHip.x, lHip.y);
-      ctx.closePath();
+      ctx.ellipse(0, 0, torsoW * 0.65, torsoH * 0.62, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      // Perut bulat warna krem
+      ctx.fillStyle = '#FDE68A';
+      ctx.beginPath();
+      ctx.ellipse(0, torsoH * 0.08, torsoW * 0.4, torsoH * 0.38, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
       // 3. Lengan Kiri & Kanan
       drawLimb(lShoulder, lElbow, limbWidth * 0.85, '#A0663A');
@@ -265,34 +291,41 @@
       drawLimb(rShoulder, rElbow, limbWidth * 0.85, '#A0663A');
       drawLimb(rElbow, rWrist, limbWidth * 0.8, '#A0663A');
 
-      // 4. Telapak Tangan (Cakar Beruang)
+      // Telapak tangan
       [lWrist, rWrist].forEach(hand => {
         ctx.fillStyle = '#F5CBA7';
         ctx.strokeStyle = '#5C3A21';
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(hand.x, hand.y, limbWidth * 0.58, 0, Math.PI * 2);
+        ctx.arc(hand.x, hand.y, limbWidth * 0.56, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       });
 
-      // 5. Kepala Beruang
-      const headRadius = scale * 0.48;
+      // 4. Kepala Beruang Menempel di Atas Bahu (Tidak Melayang Jauh)
+      const headRadius = scale * 0.56;
+      const headX = neckX;
+      const headY = neckY - headRadius * 0.95;
+
+      // Leher kecil penyambung
+      ctx.fillStyle = '#A0663A';
+      ctx.fillRect(neckX - headRadius * 0.25, neckY - headRadius * 0.3, headRadius * 0.5, headRadius * 0.5);
+
       // Telinga
-      [-0.7, 0.7].forEach(side => {
-        const earX = nose.x + headRadius * side;
-        const earY = nose.y - headRadius * 0.72;
+      [-0.72, 0.72].forEach(side => {
+        const earX = headX + headRadius * side;
+        const earY = headY - headRadius * 0.72;
         ctx.fillStyle = '#A0663A';
         ctx.strokeStyle = '#5C3A21';
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(earX, earY, headRadius * 0.35, 0, Math.PI * 2);
+        ctx.arc(earX, earY, headRadius * 0.34, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#F5CBA7';
         ctx.beginPath();
-        ctx.arc(earX, earY, headRadius * 0.18, 0, Math.PI * 2);
+        ctx.arc(earX, earY, headRadius * 0.17, 0, Math.PI * 2);
         ctx.fill();
       });
 
@@ -301,34 +334,33 @@
       ctx.strokeStyle = '#5C3A21';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(nose.x, nose.y, headRadius, 0, Math.PI * 2);
+      ctx.arc(headX, headY, headRadius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Moncong cream
+      // Moncong krem
       ctx.fillStyle = '#F5CBA7';
       ctx.beginPath();
-      ctx.ellipse(nose.x, nose.y + headRadius * 0.28, headRadius * 0.45, headRadius * 0.32, 0, 0, Math.PI * 2);
+      ctx.ellipse(headX, headY + headRadius * 0.26, headRadius * 0.44, headRadius * 0.32, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // Mata
       ctx.fillStyle = '#222';
       ctx.beginPath();
-      ctx.arc(nose.x - headRadius * 0.32, nose.y - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
-      ctx.arc(nose.x + headRadius * 0.32, nose.y - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
+      ctx.arc(headX - headRadius * 0.32, headY - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
+      ctx.arc(headX + headRadius * 0.32, headY - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
       ctx.fill();
 
       // Hidung
       ctx.beginPath();
-      ctx.arc(nose.x, nose.y + headRadius * 0.18, headRadius * 0.13, 0, Math.PI * 2);
+      ctx.arc(headX, headY + headRadius * 0.16, headRadius * 0.12, 0, Math.PI * 2);
       ctx.fill();
 
-      // Titik-titik penangkap buah (kedua tangan, kepala, dan dada)
       return [
         { x: lWrist.x, y: lWrist.y, r: limbWidth * 0.85 },
         { x: rWrist.x, y: rWrist.y, r: limbWidth * 0.85 },
-        { x: nose.x, y: nose.y, r: headRadius },
-        { x: (neckX + hipX) / 2, y: (neckY + hipY) / 2, r: scale * 0.6 }
+        { x: headX, y: headY, r: headRadius },
+        { x: torsoCenterX, y: torsoCenterY, r: torsoW * 0.6 }
       ];
     }
 
@@ -357,7 +389,6 @@
       }
     }
 
-    // Kirim frame kamera ke AI MediaPipe secara asinkron
     async function processPose() {
       if (!running || !pose || isProcessingPose || video.readyState < 2) return;
       isProcessingPose = true;
@@ -371,24 +402,21 @@
       if (!running) return;
       ctx.clearRect(0, 0, width, height);
 
-      // Jalankan deteksi AI
       processPose();
+      updateSmoothLandmarks(latestLandmarks);
 
-      // Gambar karakter & ambil posisi tangan/kepala
-      const hitZones = drawCharacter(latestLandmarks);
-      if (latestLandmarks) {
+      const hitZones = drawCharacter(smoothLandmarks);
+      if (smoothLandmarks) {
         statusText.textContent = '🐻 Gerak Tangkap Buah!';
       } else {
         statusText.textContent = '🔍 Berdiri di Depan Kamera';
       }
 
-      // Munculkan buah setiap 1.5 detik
       if (timestamp - lastSpawn > 1500) {
         spawnItem();
         lastSpawn = timestamp;
       }
 
-      // Update & gambar buah jatuh
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -398,14 +426,12 @@
         item.wobble += 0.05;
         const drawX = item.x + Math.sin(item.wobble) * 14;
 
-        // Cek tabrakan hanya dengan tubuh/tangan karakter
         let caught = false;
         if (item.y > item.size * 0.6 && hitZones.length > 0) {
           for (const z of hitZones) {
             const dx = z.x - drawX;
             const dy = z.y - item.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist < z.r + item.size * 0.45) {
+            if (Math.hypot(dx, dy) < z.r + item.size * 0.45) {
               caught = true;
               break;
             }
@@ -430,7 +456,6 @@
         ctx.fillText(item.emoji, drawX, item.y);
       }
 
-      // Efek partikel ledakan
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.x += p.vx;
@@ -469,7 +494,7 @@
           locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
         });
         pose.setOptions({
-          modelComplexity: 0, // Paling ringan & cepat di HP
+          modelComplexity: 0,
           smoothLandmarks: true,
           minDetectionConfidence: 0.5,
           minTrackingConfidence: 0.5
@@ -490,4 +515,3 @@
   </script>
 </body>
 </html>
-
