@@ -1,4 +1,5 @@
- <!DOCTYPE html>
+
+<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8">
@@ -44,11 +45,11 @@
       position: fixed;
       bottom: 15px;
       right: 15px;
-      width: 140px;
-      height: 105px;
-      border-radius: 16px;
+      width: 130px;
+      height: 98px;
+      border-radius: 14px;
       overflow: hidden;
-      border: 4px solid #FFFFFF;
+      border: 3px solid #FFFFFF;
       background: #222;
       z-index: 10;
     }
@@ -105,7 +106,7 @@
     }
     #aiCanvas { display: none; }
     @media (max-width: 600px) {
-      #camWrapper { width: 100px; height: 75px; border-width: 3px; }
+      #camWrapper { width: 96px; height: 72px; }
       .badge { font-size: 17px; padding: 6px 14px; }
       #startScreen h1 { font-size: 28px; }
     }
@@ -119,7 +120,7 @@
   </div>
 
   <canvas id="gameCanvas"></canvas>
-  <canvas id="aiCanvas" width="160" height="120"></canvas>
+  <canvas id="aiCanvas" width="128" height="96"></canvas>
 
   <div id="camWrapper">
     <video id="video" autoplay playsinline muted></video>
@@ -134,7 +135,7 @@
 
   <script>
     const gameCanvas = document.getElementById('gameCanvas');
-    const ctx = gameCanvas.getContext('2d');
+    const ctx = gameCanvas.getContext('2d', { alpha: true });
     const aiCanvas = document.getElementById('aiCanvas');
     const aiCtx = aiCanvas.getContext('2d');
     const video = document.getElementById('video');
@@ -153,7 +154,6 @@
     let latestLandmarks = null;
     let smoothLandmarks = null;
     let pose = null;
-    let isProcessingPose = false;
 
     const emojis = ['🍎', '🍊', '🍌', '🍓', '🍇', '🍉', '🌟', '🎈'];
 
@@ -189,7 +189,7 @@
         smoothLandmarks = target.map(lm => ({ x: lm.x, y: lm.y, visibility: lm.visibility || 0 }));
         return;
       }
-      const alpha = 0.42; // Responsif & tetap halus
+      const alpha = 0.65; // Cepat & responsif, tidak terasa lambat/tertinggal
       for (let i = 0; i < target.length; i++) {
         smoothLandmarks[i].x += (target[i].x - smoothLandmarks[i].x) * alpha;
         smoothLandmarks[i].y += (target[i].y - smoothLandmarks[i].y) * alpha;
@@ -231,7 +231,6 @@
       const hipY = (lHip.y + rHip.y) / 2;
       const torsoCenterX = (neckX + hipX) / 2;
       const torsoCenterY = (neckY + hipY) / 2;
-      const torsoAngle = Math.atan2(hipY - neckY, hipX - neckX) - Math.PI / 2;
       const torsoH = Math.max(scale * 1.15, Math.hypot(hipX - neckX, hipY - neckY));
       const torsoW = Math.max(scale * 0.9, shoulderDist * 0.56);
 
@@ -263,21 +262,19 @@
         drawLimb(rKnee, rAnkle, limbWidth * 0.9, '#A0663A');
       }
 
-      ctx.save();
-      ctx.translate(torsoCenterX, torsoCenterY);
-      ctx.rotate(torsoAngle);
+      // Badan bulat tanpa rotate/save/restore (lebih ringan di GPU HP)
       ctx.fillStyle = '#3B82F6';
       ctx.strokeStyle = '#1E3A8A';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.ellipse(0, 0, torsoW * 0.66, torsoH * 0.64, 0, 0, Math.PI * 2);
+      ctx.ellipse(torsoCenterX, torsoCenterY, torsoW * 0.66, torsoH * 0.64, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
       ctx.fillStyle = '#FDE68A';
       ctx.beginPath();
-      ctx.ellipse(0, torsoH * 0.08, torsoW * 0.42, torsoH * 0.38, 0, 0, Math.PI * 2);
+      ctx.ellipse(torsoCenterX, torsoCenterY + torsoH * 0.08, torsoW * 0.42, torsoH * 0.38, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
 
       drawLimb(lShoulder, lElbow, limbWidth * 0.85, '#A0663A');
       drawLimb(lElbow, lWrist, limbWidth * 0.8, '#A0663A');
@@ -296,7 +293,7 @@
 
       const headRadius = scale * 0.58;
       const headX = neckX;
-      const headY = neckY - headRadius * 0.52;
+      const headY = neckY - headRadius * 0.45; // Sangat rapat menempel bahu
 
       [-0.72, 0.72].forEach(side => {
         const earX = headX + headRadius * side;
@@ -358,8 +355,8 @@
     }
 
     function createBurst(x, y) {
-      for (let i = 0; i < 8; i++) {
-        const angle = (Math.PI * 2 * i) / 8;
+      for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI * 2 * i) / 6;
         particles.push({
           x, y,
           vx: Math.cos(angle) * (3 + Math.random() * 3),
@@ -370,17 +367,16 @@
       }
     }
 
-    // Worker terpisah khusus AI (~14 FPS) menggunakan canvas mini 160x120
-    function startPoseLoop() {
-      setInterval(async () => {
-        if (!running || !pose || isProcessingPose || video.readyState < 2) return;
-        isProcessingPose = true;
+    // Rantai async tanpa tumpukan frame (Anti-Lag)
+    async function processNextFrame() {
+      if (!running || !pose) return;
+      if (video.readyState >= 2) {
         try {
           aiCtx.drawImage(video, 0, 0, aiCanvas.width, aiCanvas.height);
           await pose.send({ image: aiCanvas });
         } catch (e) {}
-        isProcessingPose = false;
-      }, 70);
+      }
+      setTimeout(processNextFrame, 16);
     }
 
     function loop(timestamp) {
@@ -438,7 +434,7 @@
         const p = particles[i];
         p.x += p.vx;
         p.y += p.vy;
-        p.life -= 0.05;
+        p.life -= 0.06;
         if (p.life <= 0) {
           particles.splice(i, 1);
           continue;
@@ -462,7 +458,7 @@
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 160 }, height: { ideal: 120 } },
+          video: { facingMode: 'user', width: { ideal: 128 }, height: { ideal: 96 } },
           audio: false
         });
         video.srcObject = stream;
@@ -473,7 +469,7 @@
         });
         pose.setOptions({
           modelComplexity: 0,
-          smoothLandmarks: true,
+          smoothLandmarks: false, // Matikan smoothing ganda agar lebih enteng & responsif
           minDetectionConfidence: 0.5,
           minTrackingConfidence: 0.5
         });
@@ -483,7 +479,7 @@
 
         startScreen.style.display = 'none';
         running = true;
-        startPoseLoop();
+        processNextFrame();
         requestAnimationFrame(loop);
       } catch (err) {
         alert('Gagal memulai: ' + err.message);
