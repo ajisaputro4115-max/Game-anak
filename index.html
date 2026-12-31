@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8">
@@ -32,25 +32,23 @@
       z-index: 10;
     }
     .badge {
-      background: rgba(255, 255, 255, 0.92);
+      background: rgba(255, 255, 255, 0.94);
       border: 4px solid #FF9F1C;
       border-radius: 25px;
       padding: 8px 20px;
-      font-size: 24px;
+      font-size: 22px;
       font-weight: bold;
       color: #E76F51;
-      box-shadow: 0 4px 10px rgba(0,0,0,0.15);
     }
     #camWrapper {
       position: fixed;
       bottom: 15px;
       right: 15px;
-      width: 150px;
-      height: 112px;
-      border-radius: 18px;
+      width: 140px;
+      height: 105px;
+      border-radius: 16px;
       overflow: hidden;
       border: 4px solid #FFFFFF;
-      box-shadow: 0 6px 15px rgba(0,0,0,0.3);
       background: #222;
       z-index: 10;
     }
@@ -63,7 +61,7 @@
     #startScreen {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.7);
+      background: rgba(0, 0, 0, 0.72);
       display: flex;
       flex-direction: column;
       justify-content: center;
@@ -74,13 +72,13 @@
       padding: 20px;
     }
     #startScreen h1 {
-      font-size: 38px;
+      font-size: 36px;
       margin-bottom: 12px;
-      text-shadow: 0 4px 0 #E76F51;
+      text-shadow: 0 3px 0 #E76F51;
     }
     #startScreen p {
-      font-size: 17px;
-      max-width: 480px;
+      font-size: 16px;
+      max-width: 440px;
       margin-bottom: 24px;
       line-height: 1.5;
     }
@@ -91,7 +89,7 @@
       border-bottom: 6px solid #D97706;
       border-radius: 40px;
       padding: 15px 40px;
-      font-size: 24px;
+      font-size: 22px;
       font-weight: bold;
       cursor: pointer;
     }
@@ -102,13 +100,14 @@
     }
     #loadingText {
       margin-top: 14px;
-      font-size: 16px;
+      font-size: 15px;
       color: #FFD166;
     }
+    #aiCanvas { display: none; }
     @media (max-width: 600px) {
-      #camWrapper { width: 105px; height: 78px; border-width: 3px; }
-      .badge { font-size: 18px; padding: 6px 14px; }
-      #startScreen h1 { font-size: 30px; }
+      #camWrapper { width: 100px; height: 75px; border-width: 3px; }
+      .badge { font-size: 17px; padding: 6px 14px; }
+      #startScreen h1 { font-size: 28px; }
     }
   </style>
 </head>
@@ -120,6 +119,7 @@
   </div>
 
   <canvas id="gameCanvas"></canvas>
+  <canvas id="aiCanvas" width="160" height="120"></canvas>
 
   <div id="camWrapper">
     <video id="video" autoplay playsinline muted></video>
@@ -135,6 +135,8 @@
   <script>
     const gameCanvas = document.getElementById('gameCanvas');
     const ctx = gameCanvas.getContext('2d');
+    const aiCanvas = document.getElementById('aiCanvas');
+    const aiCtx = aiCanvas.getContext('2d');
     const video = document.getElementById('video');
     const scoreVal = document.getElementById('scoreVal');
     const statusText = document.getElementById('statusText');
@@ -152,7 +154,6 @@
     let smoothLandmarks = null;
     let pose = null;
     let isProcessingPose = false;
-    let lastPoseTime = 0;
 
     const emojis = ['🍎', '🍊', '🍌', '🍓', '🍇', '🍉', '🌟', '🎈'];
 
@@ -179,7 +180,6 @@
       osc.stop(audioCtx.currentTime + 0.18);
     }
 
-    // Penghalus gerakan lebih responsif (0.38)
     function updateSmoothLandmarks(target) {
       if (!target) {
         smoothLandmarks = null;
@@ -189,7 +189,7 @@
         smoothLandmarks = target.map(lm => ({ x: lm.x, y: lm.y, visibility: lm.visibility || 0 }));
         return;
       }
-      const alpha = 0.38;
+      const alpha = 0.42; // Responsif & tetap halus
       for (let i = 0; i < target.length; i++) {
         smoothLandmarks[i].x += (target[i].x - smoothLandmarks[i].x) * alpha;
         smoothLandmarks[i].y += (target[i].y - smoothLandmarks[i].y) * alpha;
@@ -254,7 +254,6 @@
         ctx.stroke();
       }
 
-      // 1. Kaki
       if (lm[23].visibility > 0.3 && lm[25].visibility > 0.3) {
         drawLimb(lHip, lKnee, limbWidth, '#3B82F6');
         drawLimb(rHip, rKnee, limbWidth, '#3B82F6');
@@ -264,11 +263,9 @@
         drawLimb(rKnee, rAnkle, limbWidth * 0.9, '#A0663A');
       }
 
-      // 2. Badan Oval Gemoy
       ctx.save();
       ctx.translate(torsoCenterX, torsoCenterY);
       ctx.rotate(torsoAngle);
-
       ctx.fillStyle = '#3B82F6';
       ctx.strokeStyle = '#1E3A8A';
       ctx.lineWidth = 4;
@@ -276,14 +273,12 @@
       ctx.ellipse(0, 0, torsoW * 0.66, torsoH * 0.64, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-
       ctx.fillStyle = '#FDE68A';
       ctx.beginPath();
       ctx.ellipse(0, torsoH * 0.08, torsoW * 0.42, torsoH * 0.38, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      // 3. Lengan & Tangan
       drawLimb(lShoulder, lElbow, limbWidth * 0.85, '#A0663A');
       drawLimb(lElbow, lWrist, limbWidth * 0.8, '#A0663A');
       drawLimb(rShoulder, rElbow, limbWidth * 0.85, '#A0663A');
@@ -299,12 +294,10 @@
         ctx.stroke();
       });
 
-      // 4. Kepala Menempel Rapat di Bahu (tanpa celah)
       const headRadius = scale * 0.58;
       const headX = neckX;
-      const headY = neckY - headRadius * 0.55;
+      const headY = neckY - headRadius * 0.52;
 
-      // Telinga
       [-0.72, 0.72].forEach(side => {
         const earX = headX + headRadius * side;
         const earY = headY - headRadius * 0.72;
@@ -315,14 +308,12 @@
         ctx.arc(earX, earY, headRadius * 0.34, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-
         ctx.fillStyle = '#F5CBA7';
         ctx.beginPath();
         ctx.arc(earX, earY, headRadius * 0.17, 0, Math.PI * 2);
         ctx.fill();
       });
 
-      // Wajah utama
       ctx.fillStyle = '#A0663A';
       ctx.strokeStyle = '#5C3A21';
       ctx.lineWidth = 4;
@@ -331,20 +322,17 @@
       ctx.fill();
       ctx.stroke();
 
-      // Moncong
       ctx.fillStyle = '#F5CBA7';
       ctx.beginPath();
       ctx.ellipse(headX, headY + headRadius * 0.25, headRadius * 0.44, headRadius * 0.32, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Mata
       ctx.fillStyle = '#222';
       ctx.beginPath();
       ctx.arc(headX - headRadius * 0.32, headY - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
       ctx.arc(headX + headRadius * 0.32, headY - headRadius * 0.12, headRadius * 0.11, 0, Math.PI * 2);
       ctx.fill();
 
-      // Hidung
       ctx.beginPath();
       ctx.arc(headX, headY + headRadius * 0.15, headRadius * 0.12, 0, Math.PI * 2);
       ctx.fill();
@@ -370,35 +358,35 @@
     }
 
     function createBurst(x, y) {
-      for (let i = 0; i < 10; i++) {
-        const angle = (Math.PI * 2 * i) / 10;
+      for (let i = 0; i < 8; i++) {
+        const angle = (Math.PI * 2 * i) / 8;
         particles.push({
           x, y,
-          vx: Math.cos(angle) * (3 + Math.random() * 4),
-          vy: Math.sin(angle) * (3 + Math.random() * 4),
+          vx: Math.cos(angle) * (3 + Math.random() * 3),
+          vy: Math.sin(angle) * (3 + Math.random() * 3),
           life: 1,
-          color: ['#FFD166', '#FF6B6B', '#4ECDC4', '#FFFFFF'][Math.floor(Math.random() * 4)]
+          color: ['#FFD166', '#FF6B6B', '#4ECDC4', '#FFFFFF'][i % 4]
         });
       }
     }
 
-    // Batasi AI maksimal tiap 50ms (~20 FPS) agar browser tidak lemot
-    async function processPose(timestamp) {
-      if (!running || !pose || isProcessingPose || video.readyState < 2) return;
-      if (timestamp - lastPoseTime < 50) return;
-      lastPoseTime = timestamp;
-      isProcessingPose = true;
-      try {
-        await pose.send({ image: video });
-      } catch (e) {}
-      isProcessingPose = false;
+    // Worker terpisah khusus AI (~14 FPS) menggunakan canvas mini 160x120
+    function startPoseLoop() {
+      setInterval(async () => {
+        if (!running || !pose || isProcessingPose || video.readyState < 2) return;
+        isProcessingPose = true;
+        try {
+          aiCtx.drawImage(video, 0, 0, aiCanvas.width, aiCanvas.height);
+          await pose.send({ image: aiCanvas });
+        } catch (e) {}
+        isProcessingPose = false;
+      }, 70);
     }
 
     function loop(timestamp) {
       if (!running) return;
       ctx.clearRect(0, 0, width, height);
 
-      processPose(timestamp);
       updateSmoothLandmarks(latestLandmarks);
 
       const hitZones = drawCharacter(smoothLandmarks);
@@ -450,7 +438,7 @@
         const p = particles[i];
         p.x += p.vx;
         p.y += p.vy;
-        p.life -= 0.04;
+        p.life -= 0.05;
         if (p.life <= 0) {
           particles.splice(i, 1);
           continue;
@@ -458,7 +446,7 @@
         ctx.globalAlpha = p.life;
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 8 * p.life, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 7 * p.life, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -474,7 +462,7 @@
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 256 }, height: { ideal: 192 } },
+          video: { facingMode: 'user', width: { ideal: 160 }, height: { ideal: 120 } },
           audio: false
         });
         video.srcObject = stream;
@@ -495,6 +483,7 @@
 
         startScreen.style.display = 'none';
         running = true;
+        startPoseLoop();
         requestAnimationFrame(loop);
       } catch (err) {
         alert('Gagal memulai: ' + err.message);
