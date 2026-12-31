@@ -45,8 +45,8 @@
       position: fixed;
       bottom: 15px;
       right: 15px;
-      width: 160px;
-      height: 120px;
+      width: 150px;
+      height: 112px;
       border-radius: 18px;
       overflow: hidden;
       border: 4px solid #FFFFFF;
@@ -106,7 +106,7 @@
       color: #FFD166;
     }
     @media (max-width: 600px) {
-      #camWrapper { width: 110px; height: 82px; border-width: 3px; }
+      #camWrapper { width: 105px; height: 78px; border-width: 3px; }
       .badge { font-size: 18px; padding: 6px 14px; }
       #startScreen h1 { font-size: 30px; }
     }
@@ -149,9 +149,10 @@
     let particles = [];
     let lastSpawn = 0;
     let latestLandmarks = null;
-    let smoothLandmarks = null; // Untuk memperhalus gerakan
+    let smoothLandmarks = null;
     let pose = null;
     let isProcessingPose = false;
+    let lastPoseTime = 0;
 
     const emojis = ['🍎', '🍊', '🍌', '🍓', '🍇', '🍉', '🌟', '🎈'];
 
@@ -178,7 +179,7 @@
       osc.stop(audioCtx.currentTime + 0.18);
     }
 
-    // Penghalus gerakan (Linear Interpolation)
+    // Penghalus gerakan lebih responsif (0.38)
     function updateSmoothLandmarks(target) {
       if (!target) {
         smoothLandmarks = null;
@@ -188,7 +189,7 @@
         smoothLandmarks = target.map(lm => ({ x: lm.x, y: lm.y, visibility: lm.visibility || 0 }));
         return;
       }
-      const alpha = 0.25; // Makin kecil makin halus, makin besar makin responsif
+      const alpha = 0.38;
       for (let i = 0; i < target.length; i++) {
         smoothLandmarks[i].x += (target[i].x - smoothLandmarks[i].x) * alpha;
         smoothLandmarks[i].y += (target[i].y - smoothLandmarks[i].y) * alpha;
@@ -220,11 +221,10 @@
       const rAnkle = toScreen(lm[28]);
 
       const shoulderDist = Math.hypot(lShoulder.x - rShoulder.x, lShoulder.y - rShoulder.y);
-      const maxScale = Math.min(width, height) * 0.15;
+      const maxScale = Math.min(width, height) * 0.14;
       const scale = Math.max(24, Math.min(shoulderDist * 0.72, maxScale));
       const limbWidth = scale * 0.36;
 
-      // Titik tengah bahu (leher) & pinggul
       const neckX = (lShoulder.x + rShoulder.x) / 2;
       const neckY = (lShoulder.y + rShoulder.y) / 2;
       const hipX = (lHip.x + rHip.x) / 2;
@@ -232,15 +232,15 @@
       const torsoCenterX = (neckX + hipX) / 2;
       const torsoCenterY = (neckY + hipY) / 2;
       const torsoAngle = Math.atan2(hipY - neckY, hipX - neckX) - Math.PI / 2;
-      const torsoH = Math.max(scale * 1.1, Math.hypot(hipX - neckX, hipY - neckY));
-      const torsoW = Math.max(scale * 0.85, shoulderDist * 0.55);
+      const torsoH = Math.max(scale * 1.15, Math.hypot(hipX - neckX, hipY - neckY));
+      const torsoW = Math.max(scale * 0.9, shoulderDist * 0.56);
 
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
       function drawLimb(p1, p2, w, color) {
         ctx.strokeStyle = '#5C3A21';
-        ctx.lineWidth = w + 6;
+        ctx.lineWidth = w + 5;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
@@ -254,7 +254,7 @@
         ctx.stroke();
       }
 
-      // 1. Kaki Kiri & Kanan
+      // 1. Kaki
       if (lm[23].visibility > 0.3 && lm[25].visibility > 0.3) {
         drawLimb(lHip, lKnee, limbWidth, '#3B82F6');
         drawLimb(rHip, rKnee, limbWidth, '#3B82F6');
@@ -264,34 +264,31 @@
         drawLimb(rKnee, rAnkle, limbWidth * 0.9, '#A0663A');
       }
 
-      // 2. Badan Bulat Oval Beruang (bukan kotak)
+      // 2. Badan Oval Gemoy
       ctx.save();
       ctx.translate(torsoCenterX, torsoCenterY);
       ctx.rotate(torsoAngle);
 
-      // Badan utama
       ctx.fillStyle = '#3B82F6';
       ctx.strokeStyle = '#1E3A8A';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.ellipse(0, 0, torsoW * 0.65, torsoH * 0.62, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, torsoW * 0.66, torsoH * 0.64, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Perut bulat warna krem
       ctx.fillStyle = '#FDE68A';
       ctx.beginPath();
-      ctx.ellipse(0, torsoH * 0.08, torsoW * 0.4, torsoH * 0.38, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, torsoH * 0.08, torsoW * 0.42, torsoH * 0.38, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      // 3. Lengan Kiri & Kanan
+      // 3. Lengan & Tangan
       drawLimb(lShoulder, lElbow, limbWidth * 0.85, '#A0663A');
       drawLimb(lElbow, lWrist, limbWidth * 0.8, '#A0663A');
       drawLimb(rShoulder, rElbow, limbWidth * 0.85, '#A0663A');
       drawLimb(rElbow, rWrist, limbWidth * 0.8, '#A0663A');
 
-      // Telapak tangan
       [lWrist, rWrist].forEach(hand => {
         ctx.fillStyle = '#F5CBA7';
         ctx.strokeStyle = '#5C3A21';
@@ -302,14 +299,10 @@
         ctx.stroke();
       });
 
-      // 4. Kepala Beruang Menempel di Atas Bahu (Tidak Melayang Jauh)
-      const headRadius = scale * 0.56;
+      // 4. Kepala Menempel Rapat di Bahu (tanpa celah)
+      const headRadius = scale * 0.58;
       const headX = neckX;
-      const headY = neckY - headRadius * 0.95;
-
-      // Leher kecil penyambung
-      ctx.fillStyle = '#A0663A';
-      ctx.fillRect(neckX - headRadius * 0.25, neckY - headRadius * 0.3, headRadius * 0.5, headRadius * 0.5);
+      const headY = neckY - headRadius * 0.55;
 
       // Telinga
       [-0.72, 0.72].forEach(side => {
@@ -338,10 +331,10 @@
       ctx.fill();
       ctx.stroke();
 
-      // Moncong krem
+      // Moncong
       ctx.fillStyle = '#F5CBA7';
       ctx.beginPath();
-      ctx.ellipse(headX, headY + headRadius * 0.26, headRadius * 0.44, headRadius * 0.32, 0, 0, Math.PI * 2);
+      ctx.ellipse(headX, headY + headRadius * 0.25, headRadius * 0.44, headRadius * 0.32, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // Mata
@@ -353,7 +346,7 @@
 
       // Hidung
       ctx.beginPath();
-      ctx.arc(headX, headY + headRadius * 0.16, headRadius * 0.12, 0, Math.PI * 2);
+      ctx.arc(headX, headY + headRadius * 0.15, headRadius * 0.12, 0, Math.PI * 2);
       ctx.fill();
 
       return [
@@ -377,8 +370,8 @@
     }
 
     function createBurst(x, y) {
-      for (let i = 0; i < 12; i++) {
-        const angle = (Math.PI * 2 * i) / 12;
+      for (let i = 0; i < 10; i++) {
+        const angle = (Math.PI * 2 * i) / 10;
         particles.push({
           x, y,
           vx: Math.cos(angle) * (3 + Math.random() * 4),
@@ -389,8 +382,11 @@
       }
     }
 
-    async function processPose() {
+    // Batasi AI maksimal tiap 50ms (~20 FPS) agar browser tidak lemot
+    async function processPose(timestamp) {
       if (!running || !pose || isProcessingPose || video.readyState < 2) return;
+      if (timestamp - lastPoseTime < 50) return;
+      lastPoseTime = timestamp;
       isProcessingPose = true;
       try {
         await pose.send({ image: video });
@@ -402,15 +398,11 @@
       if (!running) return;
       ctx.clearRect(0, 0, width, height);
 
-      processPose();
+      processPose(timestamp);
       updateSmoothLandmarks(latestLandmarks);
 
       const hitZones = drawCharacter(smoothLandmarks);
-      if (smoothLandmarks) {
-        statusText.textContent = '🐻 Gerak Tangkap Buah!';
-      } else {
-        statusText.textContent = '🔍 Berdiri di Depan Kamera';
-      }
+      statusText.textContent = smoothLandmarks ? '🐻 Gerak Tangkap Buah!' : '🔍 Berdiri di Depan Kamera';
 
       if (timestamp - lastSpawn > 1500) {
         spawnItem();
@@ -429,9 +421,7 @@
         let caught = false;
         if (item.y > item.size * 0.6 && hitZones.length > 0) {
           for (const z of hitZones) {
-            const dx = z.x - drawX;
-            const dy = z.y - item.y;
-            if (Math.hypot(dx, dy) < z.r + item.size * 0.45) {
+            if (Math.hypot(z.x - drawX, z.y - item.y) < z.r + item.size * 0.45) {
               caught = true;
               break;
             }
@@ -460,7 +450,7 @@
         const p = particles[i];
         p.x += p.vx;
         p.y += p.vy;
-        p.life -= 0.035;
+        p.life -= 0.04;
         if (p.life <= 0) {
           particles.splice(i, 1);
           continue;
@@ -484,7 +474,7 @@
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+          video: { facingMode: 'user', width: { ideal: 256 }, height: { ideal: 192 } },
           audio: false
         });
         video.srcObject = stream;
